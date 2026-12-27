@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X60 Pro 的 GitHub workflow 怎麼運作</title>
+<style>
+:root{
+  --bg:#f6f7f5; --panel:#fff; --ink:#1c2422; --mute:#5b6763; --line:#d5dbd7;
+  --vm:#0f6b62; --vm-bg:#e3f1ee; --keep:#9a4d00; --keep-bg:#fdefdc; --warn:#a3262a; --warn-bg:#fbe9e8;
+  --c1:#8aa39c; --c2:#3f8f84; --c3:#0f6b62; --c4:#c9802b;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#141a19; --panel:#1d2523; --ink:#e6ecea; --mute:#9fada8; --line:#35403d;
+  --vm:#6fcfc1; --vm-bg:#1b3632; --keep:#f0b266; --keep-bg:#3a2b17; --warn:#f09a96; --warn-bg:#3b2020;
+  --c1:#6d827c; --c2:#3f8f84; --c3:#6fcfc1; --c4:#dd9a48;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:40px 20px 72px}
+h1{font-size:30px;line-height:1.35;margin:0 0 12px}
+h2{font-size:21px;margin:52px 0 10px}
+h3{font-size:16px;margin:0 0 4px}
+p{margin:0 0 12px;max-width:46em}
+.lead{font-size:18px}
+.mute{color:var(--mute)} .small{font-size:14px}
+code{font:.88em Consolas,"Cascadia Mono",monospace;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+a{color:var(--vm)}
+
+/* VM 生命週期 */
+.life{display:grid;grid-template-columns:150px 1fr 190px;gap:28px;align-items:stretch;margin:20px 0}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.life>.box{position:relative;display:flex;flex-direction:column;justify-content:center}
+.life>.next::before{content:"→";position:absolute;left:-24px;top:50%;transform:translateY(-50%);color:var(--mute);font-size:18px}
+.vm{border:2px dashed var(--vm);background:var(--vm-bg)}
+.vm ol{margin:8px 0 0;padding:0;list-style:none;counter-reset:s;display:grid;gap:6px}
+.vm li{counter-increment:s;background:var(--panel);border-radius:6px;padding:6px 12px}
+.vm li::before{content:counter(s) ". ";color:var(--vm);font-weight:700}
+.vm .end{margin:10px 0 0;color:var(--vm);font-weight:700}
+.keep{background:var(--keep-bg);border-color:var(--keep)}
+.keep h3{color:var(--keep)}
+
+/* 表格 */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:640px;background:var(--panel);border:1px solid var(--line)}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--mute);font-weight:600}
+tr:last-child td{border-bottom:0}
+
+/* 時間軸 */
+.run{margin:20px 0 26px}
+.run header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.bar{display:flex;gap:2px;height:26px;margin:6px 0 8px}
+.bar i{display:block;min-width:3px;border-radius:2px}
+.k1{background:var(--c1)}.k2{background:var(--c2)}.k3{background:var(--c3)}.k4{background:var(--c4)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:14px;margin:0;padding:0;list-style:none}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px}
+
+/* flash */
+.flash{display:grid;gap:4px;margin:18px 0}
+.flash>div{display:grid;grid-template-columns:130px 90px 1fr;gap:12px;background:var(--panel);border:1px solid var(--line);border-left-width:6px;border-radius:4px;padding:8px 14px}
+.flash .fip{border-left-color:var(--c4)} .flash .ubi{border-left-color:var(--c3);padding-block:20px}
+.flash .no{border-left-color:var(--warn)}
+.note{background:var(--warn-bg);border-left:4px solid var(--warn);padding:12px 16px;border-radius:4px;margin:18px 0}
+.note p:last-child{margin:0}
+footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line)}
+@media(max-width:720px){
+  .life{grid-template-columns:1fr}
+  .life>.next::before{content:"↓";left:50%;top:-26px;transform:none}
+  .flash>div{grid-template-columns:1fr 1fr}.flash>div>:last-child{grid-column:1/-1}
+}
+</style>
+</head>
+<body>
+<main>
+
+<h1>X60 Pro 的 GitHub workflow 怎麼運作</h1>
+<p class="lead">每次執行，GitHub 都會開一台全新的 Ubuntu 虛擬機，照 YAML 檔寫的步驟裝工具、抓原始碼、編譯，把成品上傳後就回收這台機器。所以每次都從零開始，不會受上一次影響。</p>
+
+<h2>一次執行的過程</h2>
+<div class="life">
+  <div class="box">
+    <h3>觸發</h3>
+    <span class="small">手動按 Run workflow、每日排程，或另一個 workflow 跑完</span>
+  </div>
+  <div class="box vm next">
+    <h3>臨時的 Ubuntu 虛擬機</h3>
+    <span class="small mute">公開 repo 規格：4 CPU、16 GB 記憶體、14 GB 磁碟</span>
+    <ol>
+      <li>用 <code>apt-get</code> 安裝編譯工具</li>
+      <li>用 <code>git clone</code> 抓原始碼</li>
+      <li>套用設定並編譯</li>
+      <li>檢查成品（我們的 OpenWrt workflow 才有）</li>
+      <li>上傳成品</li>
+    </ol>
+    <p class="end">結束後整台回收，裡面的檔案全部消失</p>
+  </div>
+  <div class="box keep next">
+    <h3>留下來的東西</h3>
+    <p class="small"><b>Release</b><br>不會自動過期，要有人刪才會消失</p>
+    <p class="small" style="margin:0"><b>Artifact</b><br>有期限：OpenWrt 成品 30 天，FIP 90 天</p>
+  </div>
+</div>
+<p>一個 workflow 可以有多個 job，<b>每個 job 都是各自的一台虛擬機</b>。例如每日檢查先用一台小工作查有沒有新版，有新版才開第二台來編譯。</p>
+
+<h2>你用到的三個 workflow</h2>
+<div class="scroll"><table>
+<tr><th>Workflow</th><th>何時跑</th><th>做什麼</th><th>成品</th></tr>
+<tr><td><b>原版</b><br><code>build.yml</code></td><td>每天台灣 09:23，或手動</td><td>抓官方 OpenWrt 原始碼，把 ubi 改成 107M，從頭編譯</td><td><code>v版本-107m</code></td></tr>
+<tr><td><b>完整版</b><br><code>build-full.yml</code></td><td>原版成功後自動，或手動</td><td>沿用原版的 kernel，用官方 ImageBuilder 把編好的套件組進去，不重新編譯</td><td><code>v版本-107m-full</code></td></tr>
+<tr><td><b>FIP Build</b><br>在 U-Boot 的 fork</td><td>只有手動</td><td>編譯 U-Boot（FIP）。和上面兩個互不相干，只有分割表必須一致</td><td>FIP 檔</td></tr>
+</table></div>
+<p style="margin-top:14px">每日檢查會先問三件事：官方有沒有這版的 tag、官方檔案是否上架齊全、我們是否已經有這版的 Release。有新版才會往下編譯，沒有新版就直接結束。這個排程和「原版成功後自動跑完整版」在 2026-12-27 時都還沒有實際觸發過。</p>
+
+<h2>時間花在哪裡</h2>
+<p class="mute small">以下是實際執行紀錄。三條的比例各自獨立，不能互相比長度。</p>
+
+<div class="run">
+  <header><h3>原版：從原始碼編譯 OpenWrt 25.12.7</h3><b>3 小時 18 分</b></header>
+  <div class="bar"><i class="k1" style="flex:359"></i><i class="k2" style="flex:7563"></i><i class="k3" style="flex:1725"></i><i class="k4" style="flex:2216"></i></div>
+  <ul class="legend"><li><i class="k1"></i>準備與下載 6 分</li><li><i class="k2"></i>編譯器 2 小時 6 分</li><li><i class="k3"></i>kernel 29 分</li><li><i class="k4"></i>韌體 37 分</li></ul>
+</div>
+<div class="run">
+  <header><h3>完整版：用編好的零件組裝</h3><b>3 分</b></header>
+  <div class="bar"><i class="k1" style="flex:19"></i><i class="k2" style="flex:75"></i><i class="k3" style="flex:77"></i><i class="k4" style="flex:8"></i></div>
+  <ul class="legend"><li><i class="k1"></i>裝工具 19 秒</li><li><i class="k2"></i>下載 75 秒</li><li><i class="k3"></i>組裝 77 秒</li><li><i class="k4"></i>驗證與發佈 8 秒</li></ul>
+</div>
+<div class="run">
+  <header><h3>FIP Build：只編 X60 Pro 的 U-Boot</h3><b>1 分 40 秒</b></header>
+  <div class="bar"><i class="k1" style="flex:11"></i><i class="k2" style="flex:49"></i><i class="k3" style="flex:32"></i><i class="k4" style="flex:8"></i></div>
+  <ul class="legend"><li><i class="k1"></i>抓原始碼 11 秒</li><li><i class="k2"></i>裝工具 49 秒</li><li><i class="k3"></i>設定與編譯 32 秒</li><li><i class="k4"></i>上傳 8 秒</li></ul>
+</div>
+<p>原版最久的是先編出「編譯器」本身。這是 OpenWrt 的做法：先做一套固定版本的交叉編譯工具，再用它編 kernel 和套件。FIP Build 直接用 Ubuntu 現成的 ARM 編譯器，所以快很多。</p>
+
+<h2>成品寫到路由器的哪裡</h2>
+<p>X60 Pro 的 NAND 由前到後分成這幾塊。圖中高度不代表實際比例。</p>
+<div class="flash">
+  <div class="no"><b>bl2</b><span>1 MB</span><span>第一段開機程式，維持原廠，<b>不要刷</b></span></div>
+  <div><b>u-boot-env</b><span>0.5 MB</span><span>U-Boot 設定，<code>ubi-107m</code> 的選擇存在這裡</span></div>
+  <div class="no"><b>Factory</b><span>2 MB</span><span>無線校正資料，無法重建，不能動</span></div>
+  <div class="fip"><b>fip</b><span>2 MB</span><span><b>FIP Build</b> 的成品：U-Boot</span></div>
+  <div class="no"><b>product_info</b><span>0.5 MB</span><span>MAC 等機器資料，無法重建，不能動</span></div>
+  <div><b>kdump</b><span>0.5 MB</span><span>原廠保留區</span></div>
+  <div class="ubi"><b>ubi</b><span>107 MB</span><span><b>原版或完整版</b>的成品：OpenWrt 系統、套件和你的設定</span></div>
+</div>
+<p>開機順序是 bl2 → fip → ubi 裡的 OpenWrt。</p>
+
+<h2>BL2 和 GPT 需要跑嗎？</h2>
+<div class="scroll"><table>
+<tr><th>Workflow</th><th>用途</th><th>X60 Pro</th></tr>
+<tr><td><b>BL2 Build</b></td><td>編第一段開機程式，負責初始化記憶體並載入 FIP</td><td>不用。原廠 BL2 能正常載入現在的 FIP；刷壞了連 failsafe 都進不去，只能靠 USB-TTL 等方式救援</td></tr>
+<tr><td><b>GPT Build</b></td><td>產生 eMMC／SD 儲存裝置的分割表</td><td>用不到。X60 Pro 是 NAND，分割表寫在 U-Boot 裡</td></tr>
+</table></div>
+<p style="margin-top:14px">FIP Build 會順便附一個 <code>bl2-….img</code>，那也不用刷。</p>
+
+<h2>要注意的地方</h2>
+<div class="note">
+  <p><b>綠勾不一定代表編譯成功。</b>FIP Build 編譯失敗時只印訊息、繼續往下跑，要看有沒有產出 FIP 檔。我們的兩個 OpenWrt workflow 則會在檢查不過時停止，也不會發佈。</p>
+</div>
+<div class="note">
+  <p><b>每日排程可能自己停掉。</b>GitHub 規定公開 repo 連續 60 天沒有活動，就會停用排程，要到 Actions 頁面重新啟用。排程在尖峰時段也可能延後。</p>
+</div>
+<ul>
+  <li><b>同樣的原始碼，編出來的檔案雜湊可能不同。</b>檔案裡有編譯時間和編譯器版本，所以不能只比 MD5。</li>
+  <li><b>失敗後按 Re-run 會用舊的程式碼。</b>改完 workflow 要重新按 Run workflow。</li>
+  <li><b>編譯不會碰到路由器。</b>這些 workflow 只產生檔案，刷機一定要你自己動手。</li>
+</ul>
+
+<footer class="small mute">
+  <p>耗時來源：GitHub Actions run 51974356589（原版）、52047280934（完整版）、52049824291（FIP）。整理日期 2026-12-27。</p>
+  <p>規則來源：GitHub Docs 的 <a href="https://docs.github.com/en/actions/concepts/runners/github-hosted-runners">GitHub-hosted runners</a> 與 <a href="https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows">Events that trigger workflows</a>。</p>
+</footer>
+</main>
+</body>
+</html>

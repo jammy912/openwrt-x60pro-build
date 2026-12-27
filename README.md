@@ -42,6 +42,7 @@ nmbm0:1024k(bl2),512k(u-boot-env),2048k(Factory),2048k(fip),512k(product_info),5
 | `scripts/verify-image.sh` | 從 sysupgrade.bin 拆出 FIT 內的 DTB，檢查 ubi 是 `0x680000 + 0x6b00000`，並檢查 metadata |
 | `config/packages.txt` | 原版要內建進 squashfs 的套件；前面加 `-` 表示排除 |
 | `build-full.yml`、`packages-full.txt`、`prepare-ib.sh`、`verify-full.sh` | 完整版專用，見 [README-FULL.md](README-FULL.md) |
+| [`docs/workflow-explained.html`](docs/workflow-explained.html) | 圖解這些 workflow 的運作原理。GitHub 只會顯示原始碼，請下載後用瀏覽器開啟 |
 
 ## 使用方式
 
