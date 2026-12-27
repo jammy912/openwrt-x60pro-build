@@ -1,0 +1,152 @@
+name: Build full image (107M + packages)
+
+# 完整版：原版 107M image + config/packages-full.txt 的套件，發成獨立的 v<版本>-107m-full Release。
+# 不重編 kernel：拿原版 Release 的 kernel，加上官方 ImageBuilder 與官方編好的套件組成 image。
+# 不會修改原版的 workflow、套件清單或 Release。
+#
+# 觸發：
+#   1. build.yml 成功結束後自動執行；最新的原版已有對應 -full 時跳過
+#   2. 手動 Run workflow：可指定原版 tag，留空 = 版本最高的原版（會覆蓋同版本的 -full）
+on:
+  workflow_run:
+    workflows: ['Build OpenWrt for RG-X60 Pro (107M)']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: '原版 Release tag（例 v25.12.7-107m；留空 = 最新）'
+        required: false
+        default: ''
+
+concurrency:
+  group: build-full
+  cancel-in-progress: false
+
+env:
+  DEVICE: ruijie_rg-x60-pro-107m
+
+jobs:
+  full:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write   # 建立 GitHub Release 需要
+    steps:
+      - name: Checkout 本 repo
+        uses: actions/checkout@v4
+
+      - name: 決定原版版本
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.base_tag }}
+        run: |
+          set -euo pipefail
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' \
+                  | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-107m$' | sort -V | tail -n1 || true)
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-107m$ ]] || { echo "::error::原版 tag 不正確: '$TAG'"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] \
+             && gh release view "$TAG-full" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::已有 $TAG-full，不 build"
+            echo "build=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          VER="${TAG#v}"; VER="${VER%-107m}"
+          {
+            echo "BASE_TAG=$TAG"
+            echo "OPENWRT_VER=$VER"
+            echo "OFFICIAL_BASE=https://downloads.openwrt.org/releases/$VER/targets/mediatek/filogic"
+          } >> "$GITHUB_ENV"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "### 完整版：以 $TAG 為底" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 安裝工具
+        if: steps.pick.outputs.build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gawk gettext libncurses-dev python3-setuptools rsync \
+            unzip zstd file wget u-boot-tools device-tree-compiler squashfs-tools
+
+      - name: 下載原版 Release 與官方 ImageBuilder
+        if: steps.pick.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p base ib
+          gh release download "$BASE_TAG" -R "$GITHUB_REPOSITORY" -D base
+          (cd base && sha256sum -c sha256sums)
+          curl -fsSL "$OFFICIAL_BASE/sha256sums" -o ib.sha256sums
+          IB=$(grep -oE 'openwrt-imagebuilder-[^ ]+\.tar\.zst$' ib.sha256sums)
+          curl -fsSL "$OFFICIAL_BASE/$IB" -o "$IB"
+          grep -F "$IB" ib.sha256sums | sha256sum -c -
+          tar --zstd -xf "$IB" -C ib --strip-components=1
+
+      - name: ImageBuilder 加入 107M 機型
+        if: steps.pick.outputs.build == 'true'
+        run: |
+          bash scripts/prepare-ib.sh ib base/*-"${DEVICE}"-squashfs-sysupgrade.bin "$(cat base/vermagic.txt)" overlay
+
+      - name: 組 image
+        if: steps.pick.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          PKGS=$(sed -E 's/#.*//' config/packages-full.txt | xargs)
+          make -C ib image PROFILE="$DEVICE" PACKAGES="$PKGS" FILES="$PWD/overlay" 2>&1 | tee build-full.log
+          mkdir -p out
+          cp ib/bin/targets/mediatek/filogic/*-"${DEVICE}"-squashfs-sysupgrade.bin out/
+          cd out
+          for f in *-squashfs-sysupgrade.bin; do mv "$f" "${f/-squashfs-/-full-squashfs-}"; done
+          ls -l
+
+      - name: 驗證 image
+        if: steps.pick.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          IMG=$(ls out/*-full-squashfs-sysupgrade.bin)
+          {
+            bash scripts/verify-image.sh "$IMG" config/packages-full.txt
+            bash scripts/verify-full.sh "$IMG" base/*-"${DEVICE}"-squashfs-sysupgrade.bin \
+              config/packages-full.txt "$(cat base/vermagic.txt)"
+          } | tee out/verify-report.txt
+
+      - name: 上傳產出
+        if: always() && steps.pick.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-${{ env.BASE_TAG }}
+          path: |
+            out/
+            build-full.log
+          retention-days: 30
+
+      - name: 發佈到 GitHub Release
+        if: steps.pick.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$BASE_TAG-full"
+          cp config/packages-full.txt out/
+          (cd out && sha256sum ./*.bin | sed 's# \./# #' > sha256sums)
+          {
+            echo "OpenWrt ${OPENWRT_VER} for Ruijie RG-X60 Pro，UBI 107M layout，**內建套件的完整版**。"
+            echo
+            echo "> ⚠️ 只能刷在已刷入 Yuzhii U-Boot（bl-mt798x-dhcpd）且 layout 選 \`ubi-107m\` 的機器。原廠 U-Boot 刷了會開不了機。"
+            echo
+            echo "- kernel 與 [${BASE_TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${BASE_TAG}) 完全相同"
+            echo "- 套件來自官方 ${OPENWRT_VER} 套件庫，清單見 \`packages-full.txt\`"
+            echo "- build commit: ${GITHUB_SHA}"
+            echo
+            echo '```'; cat out/sha256sums; echo '```'
+          } > notes.md
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
+          # --latest=false：不搶原版的 Latest 標示
+          gh release create "$TAG" out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "OpenWrt ${OPENWRT_VER} RG-X60 Pro 107M（完整版）" --notes-file notes.md
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[].name)'

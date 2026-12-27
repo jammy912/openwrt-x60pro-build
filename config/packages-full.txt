@@ -1,0 +1,67 @@
+# 完整版（-full）image 的套件清單，只給 build-full.yml 用；原版清單在 packages.txt。
+# 一行一個；"-" 開頭 = 從 image 排除；# 開頭是註解。
+# 依賴（lib*、kmod 依賴等）會自動帶入，不要寫帶 ABI 版號的名稱（例 libubox20260213）。
+
+# --- 官方 release image 有、但 ImageBuilder 預設不含的 ---
+luci
+luci-ssl
+luci-lib-uqr
+luci-app-firewall
+luci-app-package-manager
+luci-proto-ipv6
+luci-proto-ppp
+luci-theme-bootstrap
+ubi-utils
+
+# --- 用 full / openssl 版取代 ---
+-dnsmasq
+dnsmasq-full
+-wpad-basic-mbedtls
+wpad-openssl
+
+# --- 不放線上升級工具：官方服務沒有 107M 這個機型 ---
+-owut
+-luci-app-attendedsysupgrade
+-attendedsysupgrade-common
+
+# --- DNS / VPN / 路由 / QoS ---
+adguardhome
+luci-app-adguardhome
+tailscale
+luci-app-tailscale-community
+luci-proto-wireguard
+luci-app-pbr
+luci-app-ddns
+qosify
+
+# --- mesh / 漫遊 ---
+kmod-batman-adv
+batctl-full
+alfred
+luci-proto-batman-adv
+usteer
+luci-app-usteer
+
+# --- 工具 ---
+coreutils-base64
+curl
+e2fsprogs
+fdisk
+iperf3
+iputils-arping
+jq
+kmod-zram
+zram-swap
+mdio-tools
+openssl-util
+rsync
+tcpdump-mini
+
+# --- 介面語系與主題 ---
+luci-theme-material
+luci-i18n-base-zh-tw
+luci-i18n-ddns-zh-tw
+luci-i18n-firewall-zh-tw
+luci-i18n-pbr-zh-tw
+luci-i18n-tailscale-community-zh-tw
+luci-i18n-usteer-zh-tw
