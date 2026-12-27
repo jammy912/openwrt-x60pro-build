@@ -1,9 +1,16 @@
 name: Build OpenWrt for RG-X60 Pro (107M)
 
-# 升級大版本時只要改這裡的 default（或在 Run workflow 時填入），其餘不用動：
-#   v25.12.5 -> v26.1.0
+# 兩種觸發方式：
+#   1. 每天排程：抓官方 stable_version（downloads.openwrt.org/.versions.json），
+#      本 repo 還沒有 v<版本>-107m 的 Release、且官方 filogic 產物已上架，才會 build。
+#      失敗不會留下 Release，所以隔天會再試一次，直到修好為止。
+#   2. 手動 Run workflow：照填入的 tag build（同版本會覆蓋舊 Release）。
 # 上游若改動了我們依賴的 DTS / 檔案結構 / 套件名稱，patch-107m.sh 或 make-config.sh 會直接 fail。
+run-name: ${{ inputs.openwrt_tag && format('Build {0}', inputs.openwrt_tag) || '每日檢查 OpenWrt 新版' }}
+
 on:
+  schedule:
+    - cron: '23 1 * * *'   # 每天 UTC 01:23（台灣 09:23）
   workflow_dispatch:
     inputs:
       openwrt_tag:
@@ -16,15 +23,69 @@ on:
         default: false
 
 env:
-  OPENWRT_TAG: ${{ inputs.openwrt_tag }}
   DEVICE: ruijie_rg-x60-pro-107m
 
+# 手動與排程同時 build 同一版時排隊，避免兩邊同時刪建 Release
+concurrency:
+  group: build-openwrt
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - name: 決定要 build 的版本
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.openwrt_tag }}
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::$1，不 build"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"; MANUAL=1
+          else
+            VER=$(curl -fsSL https://downloads.openwrt.org/.versions.json | jq -r .stable_version)
+            [ -n "$VER" ] && [ "$VER" != null ] || { echo "::error::讀不到官方 stable_version"; exit 1; }
+            TAG="v$VER"; MANUAL=0
+          fi
+          VER="${TAG#v}"
+          BASE="https://downloads.openwrt.org/releases/$VER/targets/mediatek/filogic"
+          echo "目標版本: $TAG"
+
+          # 官方 git tag 要存在（手動填錯版本號會在這裡擋下）
+          if ! git ls-remote --exit-code --tags https://github.com/openwrt/openwrt.git "refs/tags/$TAG" >/dev/null; then
+            [ "$MANUAL" = 1 ] && { echo "::error::openwrt/openwrt 沒有 tag $TAG"; exit 1; }
+            skip "openwrt/openwrt 還沒有 tag $TAG"
+          fi
+          # 官方 filogic 產物要已上架（build 會拿 config.buildinfo / feeds.buildinfo / kmods vermagic 比對）
+          if ! curl -fsSI "$BASE/config.buildinfo" >/dev/null || ! curl -fsSI "$BASE/feeds.buildinfo" >/dev/null \
+             || ! curl -fsSL "$BASE/kmods/" | grep -qE 'href="[0-9][^"/]*-[0-9a-f]{32}/"'; then
+            [ "$MANUAL" = 1 ] && { echo "::error::官方 $VER filogic 產物不齊（buildinfo 或 kmods）"; exit 1; }
+            skip "官方 $VER filogic 產物還沒上架齊全"
+          fi
+          # 排程：已有 Release 就不重 build
+          if [ "$MANUAL" = 0 ] && gh release view "${TAG}-107m" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            skip "已有 Release ${TAG}-107m"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "### 要 build：$TAG" >> "$GITHUB_STEP_SUMMARY"
+
   build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
       contents: write   # 建立 GitHub Release 需要
+    env:
+      OPENWRT_TAG: ${{ needs.check.outputs.tag }}
     steps:
       - name: Checkout 本 repo
         uses: actions/checkout@v4
