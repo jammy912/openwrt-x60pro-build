@@ -23,6 +23,9 @@ wpad-openssl
 -owut
 -luci-app-attendedsysupgrade
 -attendedsysupgrade-common
+# 只有上面這幾個在用的依賴，會跟著消失；列在這裡，verify-full.sh 才不會當成漏裝
+-rpcd-mod-rpcsys
+-ucode-mod-uclient
 
 # --- DNS / VPN / 路由 / QoS ---
 adguardhome
