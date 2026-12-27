@@ -5,6 +5,8 @@
 
 > ⚠️ 這個 image **只能**用在已經刷入 Yuzhii U-Boot（[bl-mt798x-dhcpd](https://github.com/Yuzhii0718/bl-mt798x-dhcpd)）、而且 layout 選 `ubi-107m` 的機器上。
 > 原廠 Ruijie U-Boot 把 ubi 寫死成 `64512k`，直接刷這個 image 會開不了機。
+>
+> 本 repo 的 build 不會下載或編譯 U-Boot，只是分割表必須和它一致。U-Boot 原始碼另有備份 fork：[jammy912/bl-mt798x-dhcpd](https://github.com/jammy912/bl-mt798x-dhcpd)。
 
 ## 兩種 image
 
